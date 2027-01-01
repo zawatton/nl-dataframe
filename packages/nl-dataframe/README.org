@@ -1,0 +1,179 @@
+#+title: nl-dataframe
+
+pandas-like data frames for NeLisp.  They run on NeLisp and on GNU Emacs.  Not compatible with pandas: the
+names follow it where the meaning is the same, and the table below says where it differs.
+
+Keywords: pandas, data frame, table, CSV, xlsx, JSON.
+
+* Use
+#+begin_src elisp
+(require 'nl-dataframe)
+(require 'nl-dataframe-group)
+(require 'nl-dataframe-csv)
+(require 'nl-dataframe-show)
+;; also: nl-dataframe-time -reshape -window -xlsx -json
+
+(let* ((f (nl-dataframe-read-csv "sales.csv" :encoding 'cp932 :thousands t))
+       (g (nl-dataframe-filter f '("amount" >= 1000)))
+       (s (nl-dataframe-group-by g '("month" "customer") '(("total" sum "amount")))))
+  (nl-dataframe-print (nl-dataframe-sort s "month" '("total" . desc))))
+#+end_src
+
+* Rules
+- A frame is a value: every function returns a new one.  Unchanged columns are shared, so never =aset= the
+  result of =nl-dataframe-column-ref=.
+- Column types: =int float string bool date datetime any=.  Names are unique non-empty strings.
+- There is no row index.  Rows have positions from 0.
+- Missing is nil.  True is =t=, false is =:false=.  *=:false= is not nil*: in your own Lisp functions compare a
+  bool with =(eq x t)=.  NaN is a float, not missing.
+- A date is days since 1970-01-01, a datetime milliseconds, both integers without time zone.
+  =nl-dataframe-date=, =-date-string=, =-datetime=, =-datetime-string= convert.
+- In =where= and =with=, a type error (such as =(+ nil 1)=) in a row with a missing argument gives missing
+  (=where= drops the row).  Functions that handle nil themselves get it.
+- Missing is last in every sort order, a group of its own in group-by and matches nothing in joins.
+- Keys of groups, joins and distinct: =1=, =1.0= and ="1"= differ inside a column of type =any=; =0.0= and
+  =-0.0= are one key.  A join of an int column with a float column compares them as floats.
+- Errors are =nl-dataframe-error=; the message names the function, the column and the row.
+
+* Functions
+** nl-dataframe.el
+- Make: =nl-dataframe-make NAME VALUES ... :types ALIST=, =-from-rows NAMES ROWS=, =-from-plists PLISTS=.
+- Look: =-names=, =-types=, =-type=, =-row-count=, =-column-count=, =-get F ROW NAME=, =-row=, =-rows=, =-each=,
+  =-column= (a copy), =-column-ref= (shared).
+- Choose: =-select=, =-drop=, =-rename F ((OLD . NEW))=, =-head=, =-tail=, =-slice F START END=, =-take=,
+  =-sample F N :seed S=, =-distinct F NAMES=, =-duplicated=.
+- =(nl-dataframe-where F '("a" "b") FUNCTION)=;
+  =(nl-dataframe-filter F '("a" >= 1) '("b" present))=, with = /= < <= > >= in not-in missing present between
+  matches starts-with contains.
+- =(nl-dataframe-with F "new" '("a") FUNCTION)= or =(nl-dataframe-with F "new" VALUE)=, optionally =:type TYPE=.
+- =(nl-dataframe-convert F '(("a" . int)) :on-error 'missing)=, =-sort F "a" '("b" . desc)=.
+- =-concat FRAMES :columns union|common=, =-bind=, =-fill-missing F :value V= or =:method forward|backward=,
+  =-drop-missing F :columns :how any|all=, =-equal A B :tolerance=.
+** nl-dataframe-group.el
+- =(nl-dataframe-group-by F KEYS '((NEW FUNCTION COLUMN)) :sort t :skip-missing nil)=: count size sum mean median
+  min max first last nunique std var prod any all list, =(NEW quantile COLUMN Q)=, or a function of a vector.
+- =-group-map F KEYS FUNCTION=, =-group-with F KEYS SPECS= (also =share cumsum cumcount rank=),
+  =-value-counts F KEYS=.
+- =(nl-dataframe-join LEFT RIGHT ON :how inner|left|right|outer|semi|anti|cross :left-on :right-on :suffixes
+  :validate :indicator :match-missing)=; with =:left-on= give nil as ON.
+- =(nl-dataframe-join-nearest LEFT RIGHT ON :by :direction backward|forward|nearest :tolerance :allow-exact)=.
+** nl-dataframe-csv.el
+=-read-csv FILE :types :names :header :skip :missing :encoding :separator :thousands=, =-read-csv-string=,
+=-write-csv F FILE :separator :header :encoding :bom :eol=, =-csv-string=.
+- Types are guessed: int, float, ISO date, true/false, else string.  Text with leading zeros, a leading + or
+  more than 15 digits stays text.
+- An unquoted empty field, =NaN= and =nan= are missing.  A quoted field is never missing: =""= is the empty
+  string.  A field of spaces is a string.
+** nl-dataframe-show.el
+=-print=, =-to-string= (=:max-rows :max-columns :max-width=), =-to-org=, =-to-markdown=, =-describe=, =-info=,
+=-string-width=.
+** nl-dataframe-time.el
+- =(nl-dataframe-date-part V PART)=, =-with-part F NEW COLUMN PART=: year month day hour minute second millisecond
+  weekday (Monday 0) yearday week iso-year quarter fiscal-year fiscal-quarter fiscal-month days-in-month month-start
+  month-end leap-year.
+- =-truncate-date V UNIT=, =-with-period F NEW COLUMN UNIT=: year half quarter month week day hour minute second
+  fiscal-year fiscal-half fiscal-quarter.  A fiscal year starts in April (=:first-month=) and has the number of the
+  year in which it starts.
+- =-group-by-period F COLUMN UNIT AGGS :keys=, =-resample F COLUMN UNIT AGGS :keys :start :end= (also the empty periods).
+- =-add-months V N :keep-end=, =-with-months=, =-date-range START END :unit :step :periods=.
+- Japanese eras, Meiji 6 (1873) to Reiwa: =-wareki V STYLE= (令和8年12月31日, =short= R8.12.31; the first year is
+  元年), =-parse-wareki S=, =-wareki-date S=, =-with-wareki=, =-with-wareki-date=.
+** nl-dataframe-reshape.el
+- =-pivot F ROWS COLUMNS AGGS :fill :totals :totals-label :separator :sort=, =-crosstab F ROWS COLUMNS :totals
+  :normalize all|rows|columns=.
+- =-melt F :ids :columns :name :value=, =-transpose F :header=, =-explode F COLUMN=, =-dummies F COLUMN :prefix
+  :drop-first :dummy-missing=.
+- =-cut F NEW COLUMN BINS :labels :right :include-lowest=, =-qcut F NEW COLUMN Q :labels :duplicates=
+  (=:labels 'codes= gives bin numbers).
+** nl-dataframe-window.el
+All but =corr= and =cov= add a column; =:by= works within groups.
+- =-shift F NEW COLUMN N :fill=, =-diff=, =-pct-change= (from zero: inf, -inf, NaN), =-cumsum -cumprod -cummin -cummax=.
+- =-rank F NEW COLUMN :method average|min|max|first|dense :desc :pct=.
+- =-rolling F NEW COLUMN WINDOW FUNCTION :min-periods :center=, =-expanding F NEW COLUMN FUNCTION :min-periods=:
+  sum mean min max count var std median or a function.  No sum is made by subtracting, so none drifts.
+- =-corr F NAMES :method pearson|spearman=, =-cov F NAMES :ddof=.
+** nl-dataframe-xlsx.el
+Needs the packages =nl-xlsx= and =nl-zip=; =nl-dataframe.el= loads without them.
+- =-read-xlsx FILE :sheet :range :table :header :skip :names :types :errors missing|text :warn=;
+  =-read-xlsx-result= returns =(:frame :warnings :sheet :range)=. Workbook values are streamed without parsing untouched rows.
+- =-write-xlsx F FILE :sheet :formats :widths :freeze= (a new book).
+- =-write-xlsx-into BOOK F= with =:table NAME=, =:range "B2:E20"= or =:sheet S :cell "A1"=; =:formats :out :clear
+  :overwrite-formulas=.  A table takes the number of rows of the frame; a range is emptied beyond it.
+- Headers: an empty one is named =column_B=, a repeated one gets =_2=, numbers and dates become their text, line
+  breaks a space, a merged heading names all its columns.  Each gives a warning, as do error values, formulas
+  without a stored value and left-out totals rows.
+- Stored values of formulas.  Dates by their number format, also in the 1904 system; a time of day alone is the text
+  "HH:MM:SS"; an elapsed time is milliseconds.  Text stays text (full-width digits too).  Empty text is missing.
+  Without a range the area is what holds values: formats far below do not count.  A table name such as =T1= is
+  refused by nl-xlsx, because it is a cell.
+** nl-dataframe-json.el
+- =-read-json FILE :format records|columns|lines :types=, =-read-json-string=, =-json-string F :format=,
+  =-write-json=; =-json-parse=, =-json-encode=.  null is missing, false =:false=, =[]= an empty vector, an object
+  =(:object . ALIST)=; integers of any size are exact.  NaN and infinities are written null.
+- =-to-plists= (=-from-plists= is in the main file).
+- =-from-org TEXT :name :types :header :thousands=, =-read-org FILE=; types are guessed as for CSV.
+- =-sqlite-available-p=, =-read-sqlite SOURCE QUERY :params :types=, =-write-sqlite F SOURCE TABLE :if-exists=.
+
+* pandas and nl-dataframe
+In the middle column the prefix =nl-dataframe-= is left out.
+
+| pandas                               | nl-dataframe                       | difference                                  |
+|--------------------------------------+------------------------------------+---------------------------------------------|
+| =DataFrame(dict)=                    | =make=                             | no index; one type per column               |
+| =DataFrame.from_records=             | =from-rows=, =from-plists=         |                                             |
+| =df.columns=, =dtypes=, =len(df)=    | =names=, =types=, =row-count=      | lists                                       |
+| =df.at=, =df.iloc[i]=                | =get=, =row=                       | positions only                              |
+| =df[col]=                            | =column=                           | a vector, not a Series                      |
+| =df[[a, b]]=, =drop=, =rename=       | =select=, =drop=, =rename=         |                                             |
+| =head=, =tail=, =iloc[a:b]=, =take=  | =head=, =tail=, =slice=, =take=    |                                             |
+| =sample(random_state=)=              | =sample :seed=                     | other generator, so other rows              |
+| =df[mask]=, =query=                  | =where=, =filter=                  | a comparison with missing is false, also /= |
+| =isin=, =between=, =str.contains=    | =filter= =in between contains=     | =contains= takes text, =matches= a regexp   |
+| =assign=, =df[c] = ...=              | =with=                             | a new frame                                 |
+| =astype=, =to_numeric=, =to_datetime= | =convert=                         | a float with a fraction does not become int |
+| =sort_values=                        | =sort=                             | always stable; NaN before missing           |
+| =drop_duplicates=, =duplicated=      | =distinct=, =duplicated=           |                                             |
+| =concat=                             | =concat=, =bind=                   | =bind= needs equal row counts               |
+| =fillna=, =ffill=, =bfill=, =dropna= | =fill-missing=, =drop-missing=     |                                             |
+| =df.equals=                          | =equal=                            |                                             |
+| =groupby().agg=                      | =group-by=                         | keys are columns; groups in order of first appearance; missing is a group; sum of nothing is 0 |
+| =groupby().transform=, =cumsum=, =rank= | =group-with=                    |                                             |
+| =value_counts=                       | =value-counts=                     | keeps missing                               |
+| =merge=                              | =join=                             | missing keys match nothing; order of left then right rows, also for right and outer |
+| =merge_asof=                         | =join-nearest=                     | frames need not be sorted                   |
+| =read_csv=, =to_csv=                 | =read-csv=, =write-csv=            | only empty and NaN are missing by default; no index column; spaces are kept |
+| =to_string=, =to_markdown=           | =to-string=, =to-org=, =to-markdown= |                                           |
+| =describe=, =info=                   | =describe=, =info=                 | frames; numeric columns only when there are any |
+| =dt.year=, =dt.month=, =dt.dayofweek= | =with-part=                        | =fiscal-year= and others besides |
+| =dt.to_period=, =dt.floor=           | =with-period=, =truncate-date=     | a date, not a Period; fiscal units |
+| =DateOffset(months=)=                | =add-months=, =with-months=        | =:keep-end= for month ends |
+| =date_range=                         | =date-range=                       | a vector |
+| =resample=                           | =resample=, =group-by-period=      | labels are period starts; keys take their own range |
+| =pivot_table=                        | =pivot=                            | missing keys are kept; names joined with " / "; totals over the rows |
+| =crosstab=                           | =crosstab=                         |  |
+| =melt=                               | =melt=                             | =value_vars= is =:columns= |
+| =T=, =transpose=                     | =transpose=                        | names from a column |
+| =explode=, =get_dummies=             | =explode=, =dummies=               | dummies stay at the column's place |
+| =cut=, =qcut=                        | =cut=, =qcut=                      | labels are texts; =:labels 'codes= for numbers |
+| =shift=, =diff=, =pct_change=        | =shift=, =diff=, =pct-change=      | a new column |
+| =cumsum=, =cumprod=, =cummin=, =cummax= | =cumsum= ...                       | float sums compensated, int exact |
+| =rank=                               | =rank=                             |  |
+| =rolling=, =expanding=               | =rolling=, =expanding=             | no rounding carried along |
+| =corr=, =cov=                        | =corr=, =cov=                      | a =column= column instead of an index |
+| =read_excel=                         | =read-xlsx=                        | warnings for headers; time of day is text; totals rows left out |
+| =to_excel=, =ExcelWriter=            | =write-xlsx=, =write-xlsx-into=    | into tables and ranges of an existing book |
+| =read_json=, =to_json=               | =read-json=, =json-string=         | dates are not guessed; give =:types= |
+| =to_dict("records")=                 | =to-plists=                        |  |
+| =read_sql=, =to_sql=                 | =read-sqlite=, =write-sqlite=      | SQLite only |
+| =int64= with NaN becomes float       | int stays int                      | like the nullable =Int64=; int sums are exact at any size |
+
+* Checks
+- =tools/test.sh=.
+- =tools/dataframe-check.py --seed N= compares random chains of operations with pandas (=--tamper= must fail).
+  It needs pandas and, for workbooks, openpyxl.
+- =nelisp -Q --batch -L packages/nl-dataframe/src -L packages/nl-xlsx/src -L packages/nl-zip/src -l
+  tools/dataframe-bench.el= times 100,000 rows.
+* Japanese text files
+=:encoding 'cp932= reads what Excel writes as "CSV" on a Japanese Windows.  A NeLisp runtime without the character map of
+cp932 uses the package =nl-charset= when it is installed; without both the error says so.
+

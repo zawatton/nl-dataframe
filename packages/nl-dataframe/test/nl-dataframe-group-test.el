@@ -1,0 +1,148 @@
+;;; nl-dataframe-group-test.el --- tests of groups and joins  -*- lexical-binding: t; -*-
+
+(require 'ert)
+(require 'nl-dataframe)
+(require 'nl-dataframe-group)
+
+(defun nl-dataframe-group-test--f ()
+  (nl-dataframe-make "k" '("a" "b" "a" nil "b" "a")
+                 "n" '(1 2 3 4 nil 5)
+                 "x" '(1.0 2.0 nil 4.0 5.0 6.0)))
+
+(defun nl-dataframe-group-test--col (frame name)
+  (append (nl-dataframe-column frame name) nil))
+
+(ert-deftest nl-dataframe-group-test-aggregates ()
+  (let ((g (nl-dataframe-group-by
+            (nl-dataframe-group-test--f) "k"
+            '(("count" count "n") ("size" size) ("sum" sum "n") ("mean" mean "n")
+              ("median" median "n") ("min" min "x") ("max" max "x") ("first" first "x")
+              ("last" last "n") ("unique" nunique "n") ("var" var "n") ("prod" prod "n")
+              ("any" any "n") ("list" list "n") ("q" quantile "n" 0.25)
+              ("lambda" (lambda (v) (length v)) "n")))))
+    (should (equal (nl-dataframe-group-test--col g "k") '("a" "b" nil)))
+    (should (equal (nl-dataframe-group-test--col g "count") '(3 1 1)))
+    (should (equal (nl-dataframe-group-test--col g "size") '(3 2 1)))
+    (should (equal (nl-dataframe-group-test--col g "sum") '(9 2 4)))
+    (should (equal (nl-dataframe-group-test--col g "mean") '(3.0 2.0 4.0)))
+    (should (equal (nl-dataframe-group-test--col g "median") '(3.0 2.0 4.0)))
+    (should (equal (nl-dataframe-group-test--col g "min") '(1.0 2.0 4.0)))
+    (should (equal (nl-dataframe-group-test--col g "max") '(6.0 5.0 4.0)))
+    (should (equal (nl-dataframe-group-test--col g "first") '(1.0 2.0 4.0)))
+    (should (equal (nl-dataframe-group-test--col g "last") '(5 2 4)))
+    (should (equal (nl-dataframe-group-test--col g "unique") '(3 1 1)))
+    (should (equal (nl-dataframe-group-test--col g "var") '(4.0 nil nil)))
+    (should (equal (nl-dataframe-group-test--col g "prod") '(15 2 4)))
+    (should (equal (nl-dataframe-group-test--col g "any") '(t t t)))
+    (should (equal (nl-dataframe-group-test--col g "list") '([1 3 5] [2 nil] [4])))
+    (should (equal (nl-dataframe-group-test--col g "q") '(2.0 2.0 4.0)))
+    (should (equal (nl-dataframe-group-test--col g "lambda") '(3 1 1)))
+    (should (equal (nl-dataframe-types g)
+                   '(string int int int float float float float float int int float int
+                            bool any float int)))))
+
+(ert-deftest nl-dataframe-group-test-missing-and-order ()
+  (let ((f (nl-dataframe-group-test--f)))
+    (should (equal (nl-dataframe-group-test--col
+                    (nl-dataframe-group-by f "k" '(("s" sum "n")) :skip-missing nil) "s")
+                   '(9 nil 4)))
+    (should (equal (nl-dataframe-group-test--col
+                    (nl-dataframe-group-by f "k" '(("s" sum "n")) :sort t) "k")
+                   '("a" "b" nil))))
+  ;; Exact int sums beyond the fixnums, and compensated float sums.
+  (let ((f (nl-dataframe-make "n" (list (expt 2 61) (expt 2 61) 1)
+                          "x" '(1e16 1.0 -1e16))))
+    (should (equal (nl-dataframe-rows (nl-dataframe-group-by f nil '(("n" sum "n") ("x" sum "x"))))
+                   (list (list (1+ (expt 2 62)) 1.0)))))
+  (let ((empty (nl-dataframe-make "n" nil :types '(("n" . int)))))
+    (should (equal (nl-dataframe-rows
+                    (nl-dataframe-group-by empty nil '(("s" sum "n") ("m" mean "n")
+                                                   ("l" min "n"))))
+                   '((0 nil nil))))
+    (should (= (nl-dataframe-row-count (nl-dataframe-group-by empty "n" '(("s" size)))) 0)))
+  ;; 1, 1.0 and "1" are different keys; -0.0 and 0.0 one key.
+  (let ((f (nl-dataframe-make "a" (vector 1 1.0 "1" nil nil) "b" (vector 1 1 1 1 1))))
+    (should (= (nl-dataframe-row-count (nl-dataframe-group-by f '("a" "b") '(("s" size)))) 4)))
+  (should (= (nl-dataframe-row-count
+              (nl-dataframe-group-by (nl-dataframe-make "a" '(0.0 -0.0)) "a" '(("s" size))))
+             1))
+  (should-error (nl-dataframe-group-by (nl-dataframe-group-test--f) "n" '(("s" sum "k")))
+                :type 'nl-dataframe-error)
+  (should-error (nl-dataframe-group-by (nl-dataframe-group-test--f) "n" '(("s" mode "n")))
+                :type 'nl-dataframe-error))
+
+(ert-deftest nl-dataframe-group-test-map-with-counts ()
+  (let ((f (nl-dataframe-group-test--f)))
+    (should (equal (nl-dataframe-group-map f "k" #'nl-dataframe-row-count) '(3 2 1)))
+    (let ((w (nl-dataframe-group-with f "k" '(("total" sum "n") ("share" share "n")
+                                          ("run" cumsum "n") ("at" cumcount)
+                                          ("rank" rank "n" min desc)
+                                          ("d" (lambda (v) (aref v 0)) "n")))))
+      (should (equal (nl-dataframe-group-test--col w "total") '(9 2 9 4 2 9)))
+      (should (equal (nl-dataframe-group-test--col w "share")
+                     (list (/ 1 9.0) 1.0 (/ 3 9.0) 1.0 nil (/ 5 9.0))))
+      (should (equal (nl-dataframe-group-test--col w "run") '(1 2 4 4 nil 9)))
+      (should (equal (nl-dataframe-group-test--col w "at") '(0 0 1 0 1 2)))
+      (should (equal (nl-dataframe-group-test--col w "rank") '(3 1 2 1 nil 1)))
+      (should (equal (nl-dataframe-group-test--col w "d") '(1 2 1 4 2 1))))
+    (should (equal (nl-dataframe-group-test--col
+                    (nl-dataframe-group-with (nl-dataframe-make "x" '(3 1 3 nil)) nil
+                                         '(("r" rank "x")))
+                    "r")
+                   '(2.5 1.0 2.5 nil)))
+    (should (equal (nl-dataframe-rows (nl-dataframe-value-counts f "k"))
+                   '(("a" 3) ("b" 2) (nil 1))))))
+
+(ert-deftest nl-dataframe-group-test-join ()
+  (let ((l (nl-dataframe-make "k" '(1 2 3 nil 2) "v" '("a" "b" "c" "d" "e")))
+        (r (nl-dataframe-make "k" '(2 2 4 nil) "v" '("p" "q" "r" "s"))))
+    (should (equal (nl-dataframe-rows (nl-dataframe-join l r "k"))
+                   '((2 "b" "p") (2 "b" "q") (2 "e" "p") (2 "e" "q"))))
+    (should (equal (nl-dataframe-names (nl-dataframe-join l r "k")) '("k" "v_x" "v_y")))
+    (should (equal (nl-dataframe-rows (nl-dataframe-join l r "k" :how 'left))
+                   '((1 "a" nil) (2 "b" "p") (2 "b" "q") (3 "c" nil) (nil "d" nil)
+                     (2 "e" "p") (2 "e" "q"))))
+    (should (equal (nl-dataframe-rows (nl-dataframe-join l r "k" :how 'right))
+                   '((2 "b" "p") (2 "b" "q") (2 "e" "p") (2 "e" "q") (4 nil "r")
+                     (nil nil "s"))))
+    (should (= (nl-dataframe-row-count (nl-dataframe-join l r "k" :how 'outer)) 9))
+    (should (equal (nl-dataframe-group-test--col (nl-dataframe-join l r "k" :how 'semi) "v")
+                   '("b" "e")))
+    (should (equal (nl-dataframe-group-test--col (nl-dataframe-join l r "k" :how 'anti) "v")
+                   '("a" "c" "d")))
+    (should (= (nl-dataframe-row-count (nl-dataframe-join l r nil :how 'cross)) 20))
+    (should (= (nl-dataframe-row-count (nl-dataframe-join l r "k" :match-missing t)) 5))
+    (should (equal (nl-dataframe-group-test--col
+                    (nl-dataframe-join l r "k" :how 'outer :indicator t) "_merge")
+                   '("left_only" "both" "both" "left_only" "left_only" "both" "both"
+                     "right_only" "right_only")))
+    (should-error (nl-dataframe-join l r "k" :validate 'many-to-one) :type 'nl-dataframe-error)
+    (should (nl-dataframe-join r (nl-dataframe-make "k" '(2) "w" '(1)) "k" :validate 'many-to-one))
+    (should-error (nl-dataframe-join l (nl-dataframe-make "k" '("2")) "k") :type 'nl-dataframe-error)
+    (should (= (nl-dataframe-row-count (nl-dataframe-join l (nl-dataframe-make "k" '(2.0)) "k")) 2))
+    (let ((j (nl-dataframe-join l (nl-dataframe-rename r '(("k" . "id"))) nil
+                            :left-on "k" :right-on "id")))
+      (should (equal (nl-dataframe-names j) '("k" "v_x" "id" "v_y")))
+      (should (= (nl-dataframe-row-count j) 4))))
+  (let ((l (nl-dataframe-make "a" '("x" "x" "y") "b" '(1 2 1)))
+        (r (nl-dataframe-make "a" '("x" "y") "b" '(2 1) "w" '(10 20))))
+    (should (equal (nl-dataframe-rows (nl-dataframe-join l r '("a" "b")))
+                   '(("x" 2 10) ("y" 1 20))))))
+
+(ert-deftest nl-dataframe-group-test-join-nearest ()
+  (let ((l (nl-dataframe-make "t" '(1 5 10 nil) "g" '("a" "a" "b" "a")))
+        (r (nl-dataframe-make "t" '(6 1 4 9) "g" '("a" "a" "a" "b") "w" '("f" "g" "h" "i"))))
+    (should (equal (nl-dataframe-group-test--col (nl-dataframe-join-nearest l r "t" :by "g") "w")
+                   '("g" "h" "i" nil)))
+    (should (equal (nl-dataframe-group-test--col
+                    (nl-dataframe-join-nearest l r "t" :by "g" :direction 'forward) "w")
+                   '("g" "f" nil nil)))
+    (should (equal (nl-dataframe-group-test--col
+                    (nl-dataframe-join-nearest l r "t" :direction 'nearest) "w")
+                   '("g" "h" "i" nil)))
+    (should (equal (nl-dataframe-group-test--col
+                    (nl-dataframe-join-nearest l r "t" :allow-exact nil :tolerance 1) "w")
+                   '(nil "h" "i" nil)))))
+
+(provide 'nl-dataframe-group-test)
+;;; nl-dataframe-group-test.el ends here

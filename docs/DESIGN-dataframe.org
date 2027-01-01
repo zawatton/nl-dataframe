@@ -1,0 +1,76 @@
+#+title: nl-dataframe: tables of typed columns
+
+A NeLisp substitute for pandas, next to nl-ndarray for numpy.  Made for sums of tables out of workbooks and CSV files, up to
+some 100,000 rows.  Prior art looked at: no data
+frame exists for Emacs Lisp (GNU ELPA, NonGNU ELPA, MELPA); ideas from Lisp-Stat's data-frame, teddy and pandas' public
+documentation.  No code of theirs is read or copied; pandas is a program for comparing results.
+
+* Decisions
+- *Name* (2026-12-31): the established word, not the name of the Python library, because it is not compatible with it.
+  The first line of the package's description is "pandas-like data frames for NeLisp"; the keywords contain pandas.  Function names
+  follow the well-known words of pandas where the meaning is the same.
+- *A frame is a value.*  Every function returns a new frame; the argument is never changed.  Columns that did not change
+  are shared, so nobody may =aset= a column vector: =nl-dataframe-column= returns a copy, =nl-dataframe-column-ref= the shared one.
+- *Columns are vectors with a type*: =int float string bool date datetime any=.  Names are non-empty strings, unique,
+  in order; Japanese letters and spaces are normal.
+- *No row index.*  Rows have positions from 0.  What pandas keeps in an index is an ordinary column here; group and pivot
+  results have their keys as columns.  This removes the alignment surprises of pandas.
+- *Missing is nil*, in every type.  True is =t=, false is =:false=, as in nl-xlsx.  An int column with missing values stays
+  int.  NaN is a float and not missing; readers turn NaN and empty cells into nil.
+- *Dates*: =date= is the number of days since 1970-01-01, =datetime= the number of milliseconds since then, without time
+  zone; both integers, so sorting and differences are plain.  They are read and shown as ISO text;
+  =(nl-dataframe-date "2026-12-31")=, =(nl-dataframe-date-string N)=.
+- *Conditions are functions of columns*, not strings to evaluate: =(nl-dataframe-where F '("amount" "month") (lambda (a m) ...))=;
+  for simple ones =(nl-dataframe-filter F '("month" = "2026-12") '("amount" >= 1000))=, all of which must hold.  Operators:
+  = /= < <= > >= in not-in missing present between matches starts-with contains.  A comparison with missing is false.
+- *Missing in calculations*: aggregates skip it (=:skip-missing nil= gives nil instead); the sum of nothing is 0, mean, min and
+  max of nothing are nil; arithmetic with it gives missing.
+- *Missing in keys*: a group of its own in group-by, last in every sort order; in joins it matches nothing
+  (pandas matches it; =:match-missing t= does the same).
+- *Sums*: int exactly; float with Neumaier's compensation, so the order of the rows does not matter in practice.
+- *Order*: every result has a defined order: filters keep it, sorting is stable, groups come in the order of first
+  appearance (=:sort t= sorts by key), joins in the order of the left rows, then of the right.
+- *Errors* are =nl-dataframe-error= and name the function, the column and, for data, the row; an unknown column lists the near ones.
+- Works on NeLisp and GNU Emacs with the same results.  Plain loops over vectors; no advice, no global state.
+
+* Files and functions
+** nl-dataframe.el: making, looking, choosing
+=nl-dataframe-make= (alternating names and vectors or lists, =:types=), =nl-dataframe-from-rows=, =nl-dataframe-from-plists=, =nl-dataframe-names=,
+=nl-dataframe-types=, =nl-dataframe-row-count=, =nl-dataframe-get F ROW NAME=, =nl-dataframe-row= (alist), =nl-dataframe-rows=, =nl-dataframe-each=;
+=nl-dataframe-select=, =nl-dataframe-drop=, =nl-dataframe-rename=, =nl-dataframe-head=, =-tail=, =-slice=, =-take= (positions), =-sample= (seed);
+=nl-dataframe-where=, =nl-dataframe-filter=, =nl-dataframe-with= (new or changed column from columns and a function, or a constant or vector),
+=nl-dataframe-convert= (types, with =:on-error= error, missing), =nl-dataframe-sort= (several keys, each =(NAME . desc)=),
+=nl-dataframe-distinct=, =nl-dataframe-duplicated=, =nl-dataframe-concat= (rows; union or common columns), =nl-dataframe-bind= (columns),
+=nl-dataframe-fill-missing= (value, forward, backward), =nl-dataframe-drop-missing=, =nl-dataframe-equal= (with tolerance).
+** nl-dataframe-group.el: groups and joins
+=nl-dataframe-group-by F KEYS AGGS=: AGGS are =(NEW-NAME FUNCTION COLUMN)=; functions count size sum mean median min max first last
+nunique std var prod any all quantile list, or a Lisp function of a vector.  =nl-dataframe-group-map= (a frame per group),
+=nl-dataframe-group-with= (a value per row: share of the group, running sum, rank in the group), =nl-dataframe-value-counts=;
+=nl-dataframe-join LEFT RIGHT ON :how inner left right outer semi anti cross :left-on :right-on :suffixes :validate :indicator=;
+=nl-dataframe-join-nearest= (as-of).
+** nl-dataframe-csv.el
+RFC 4180 with quotes and line breaks inside, other separators, UTF-8 with or without BOM, cp932; =nl-dataframe-read-csv= with
+=:types :names :header :skip :missing :encoding=, =nl-dataframe-write-csv=.  Type guess: int, float, ISO date, true/false, else
+string; *text with leading zeros, a leading + or more than 15 digits stays text*, and =1,234= is a number only on request.
+** nl-dataframe-show.el
+=nl-dataframe-print= (aligned with the display width of East Asian letters, limits for rows and columns), =nl-dataframe-to-org=,
+=nl-dataframe-to-markdown=, =nl-dataframe-describe=, =nl-dataframe-info=.
+** Second part: nl-dataframe-reshape.el, nl-dataframe-time.el, nl-dataframe-window.el, nl-dataframe-xlsx.el, nl-dataframe-json.el
+- pivot (with several aggregates, totals, fill), melt, cross table, transpose, explode, cut and quantile cut, dummies;
+- date parts, truncation and grouping by day, week, month, quarter, year and by a fiscal year that starts in April, adding
+  months with the end of the month, date ranges, resampling with empty periods, Japanese eras for display;
+- shift, difference, percent change, cumulative sum, product, minimum, maximum, rank (all tie rules), rolling and expanding
+  windows, correlation and covariance;
+- workbooks through nl-xlsx: read a sheet, a range or a table with header row, stored values of formulas, dates by their
+  format; write a frame to a new book or into a sheet or table of an existing one with formats; =nl-dataframe-from-org=;
+- JSON records and columns, lines of JSON; plists; SQLite when the runtime has it.
+
+* Names against pandas
+README has a table: pandas expression, nl-dataframe expression, difference.  It is the first thing a user of pandas looks for.
+
+* Acceptance
+- ERT on NeLisp and Emacs; =tools/dataframe-check.py= makes at least 500 random frames and chains of operations (seed printed), runs
+  them here and with pandas, and compares types, order, missing values and numbers (int equal, float within 1e-9 relative);
+  a tamper mode must fail.  Differences by decision are listed in the check, each with its reason.
+- 100,000 rows and 6 columns on NeLisp, on the development machine: filter 1 s, sort by two keys 2 s, group-by with three
+  aggregates 2 s, join with 1,000 rows 2 s, CSV reading 8 s.

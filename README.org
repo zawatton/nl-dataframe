@@ -1,0 +1,23 @@
+#+title: nl-dataframe
+
+pandas-like data frames for NeLisp, in Emacs Lisp.  Also runs on GNU Emacs.  Not compatible with pandas: the names follow it
+where the meaning is the same.
+
+Typed columns, filters, groups, joins, pivots, dates, windows, CSV, JSON and xlsx.
+
+Use and functions: [[file:packages/nl-dataframe/README.org][packages/nl-dataframe]].  Design: [[file:docs/DESIGN-dataframe.org][docs/DESIGN-dataframe.org]].
+
+* Needed packages
+Only =nl-dataframe-xlsx.el= needs other packages: nl-xlsx and nl-zip.  The Japanese encoding cp932 uses nl-charset when present.  They are in
+other repositories; =NL_PACKAGES= names the directory that holds them for =tools/test.sh=.
+
+* Checks
+| command                            | checks                            |
+|------------------------------------+-----------------------------------|
+| =tools/test.sh=                    | the tests on NeLisp and GNU Emacs |
+| =python3 tools/dataframe-check.py= | random operations against pandas  |
+
+=NELISP= and =EMACS= name the programs for =tools/test.sh=.  =tools/nelix-pack OUT packages/nl-dataframe= makes a nelix recipe.
+
+* License
+GPL-3.0-or-later, see [[file:LICENSE][LICENSE]].
